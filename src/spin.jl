@@ -168,6 +168,20 @@ the sphere for the input array `F`.
 Use [`spinsph_mode`](@ref) to calculate the location in the output
 coefficient array for a particular `l`,`m` mode with spin weight `s`.
 
+# Sign convention
+
+The coefficients refer to the spin-weighted spherical harmonics as
+defined by [FastTransforms, section
+"spinsph2fourier"](https://mikaelslevinsky.github.io/FastTransforms/transforms.html).
+These differ by a sign from the [standard
+ones](https://en.wikipedia.org/wiki/Spin-weighted_spherical_harmonics)
+(which include the Condon-Shortley phase). To convert coefficients
+between the two conventions, in either direction, multiply the `l`,`m`
+mode by `(-1)^m` if `m ≥ -s`, and by `(-1)^s` if `m < -s`.
+
+[`spinsph_evaluate`](@ref), [`spinsph_eth`](@ref), and
+[`spinsph_ethbar`](@ref) use the same convention as this function.
+
 See also: [`spinsph_transform!`](@ref), [`spinsph_evaluate`](@ref),
 [`sph_points`](@ref), [`spinsph_mode`](@ref)
 """
@@ -275,6 +289,50 @@ end
 
 ################################################################################
 
+# Map coefficients `C` with spin weight `s` to coefficients with spin
+# weight `s′`, multiplying each mode by `factor(l, m)`. Modes that do
+# not exist for both spin weights are set to zero.
+function map_spin_modes(factor, C::AbstractArray{Complex{Float64},2}, s::Int,
+                        s′::Int)
+    N, M = size(C)
+    @assert M > 0 && N > 0
+    @assert M == 2 * N - 1
+    lmax = N - 1
+    mmax = M ÷ 2
+
+    C′ = zeros(Complex{Float64}, size(C))
+    for l in max(abs(s′), abs(s)):(lmax + mmax), m in (-l):l
+        if l - lmax ≤ abs(m) ≤ mmax
+            C′[spinsph_mode(s′, l, m)] = factor(l, m) * C[spinsph_mode(s, l, m)]
+        end
+    end
+
+    return C′
+end
+
+# The factors by which ð and ð̄ multiply the `l`,`m` mode when the
+# spin-weighted spherical harmonics follow the standard sign convention
+# (<https://en.wikipedia.org/wiki/Spin-weighted_spherical_harmonics>)
+eth_factor(s::Int, l::Int, m::Int) = sqrt((l - s) * (l + s + 1))
+ethbar_factor(s::Int, l::Int, m::Int) = -sqrt((l + s) * (l - s + 1))
+
+# FastTransforms' spin-weighted spherical harmonics differ from the
+# standard ones by a sign that depends on `s` and `m` (see
+# `change_signs!`). These are the ratios of these signs for the spin
+# weights `s` and `s ± 1`.
+eth_sign(s::Int, m::Int) = ifelse(m ≥ -s, 1, -1)
+ethbar_sign(s::Int, m::Int) = ifelse(m > -s, 1, -1)
+
+# Apply ð and ð̄ to coefficients that follow the standard sign convention
+function standard_eth(C::AbstractArray{Complex{Float64},2}, s::Int)
+    return map_spin_modes((l, m) -> eth_factor(s, l, m), C, s, s + 1)
+end
+function standard_ethbar(C::AbstractArray{Complex{Float64},2}, s::Int)
+    return map_spin_modes((l, m) -> ethbar_factor(s, l, m), C, s, s - 1)
+end
+
+################################################################################
+
 export spinsph_eth
 """
     ðC = spinsph_eth(C::AbstractArray{Complex{Float64},2}, s::Int)
@@ -283,6 +341,21 @@ export spinsph_eth
 Apply the differential operator ð ("eth") to the coefficients `C`.
 This raises the spin weight `s` by 1. For a real function of spin
 weight 0, this is equivalent to calculating the gradient.
+
+For a function `f` with spin weight `s`, ð is defined as
+
+    ð f = - (∂θ f + i / sin(θ) ∂ϕ f) + s cot(θ) f
+
+Thus, for a real function `f` of spin weight 0, `-real(ð f)` and
+`-imag(ð f)` are the `θ` and `ϕ` components of the gradient of `f`
+with respect to an orthonormal basis.
+
+Both `C` and `ðC` use the sign convention described in
+[`spinsph_transform`](@ref). `spinsph_evaluate(ðC, s + 1)` is the
+derivative of `spinsph_evaluate(C, s)`; no additional signs are
+necessary. In this convention, the `l`,`m` mode is multiplied by
+`+sqrt((l - s) * (l + s + 1))` if `m ≥ -s`, and by
+`-sqrt((l - s) * (l + s + 1))` if `m < -s`.
 
 This function is the converse of [`spinsph_ethbar`](@ref), which is a
 derivative operator lowering the spin weight.
@@ -293,43 +366,19 @@ coefficient array for a particular `l`,`m` mode with spin weight `s`.
 See also: [`spinsph_ethbar`](@ref), [`spinsph_mode`](@ref)
 """
 function spinsph_eth(C::AbstractArray{Complex{Float64},2}, s::Int)
-    N, M = size(C)
-    @assert M > 0 && N > 0
-    @assert M == 2 * N - 1
-    lmax = N - 1
-    mmax = M ÷ 2
-
-    ðC = zeros(Complex{Float64}, size(C))
-    for l in max(abs(s + 1), abs(s)):(lmax + mmax), m in (-l):l
-        if l - lmax ≤ abs(m) ≤ mmax
-            ðC[spinsph_mode(s + 1, l, m)] = sqrt((l - s) * (l + s + 1)) *
-                                            C[spinsph_mode(s, l, m)]
-        end
+    return map_spin_modes(C, s, s + 1) do l, m
+        return eth_sign(s, m) * eth_factor(s, l, m)
     end
-
-    return ðC
 end
 function spinsph_eth(C::AbstractArray{Float64,2}, s::Int)
     C′ = coeff_real2complex(C, s)
     ðC′ = spinsph_eth(C′, s)
     ðC = coeff_complex2vector(ðC′, s + 1)
 
-    for col in 1:size(ðC, 2)
-        m = col == 1 ? 0 : (col % 2 == 0 ? -1 : 1) * (col ÷ 2)
-        α = ifelse(m ≥ s, 1, -1)
-        @views ðC[:, col] .*= α
-    end
-
     return ðC
 end
 function spinsph_eth(C::AbstractArray{SVector{2,Float64},2}, s::Int)
     C′ = coeff_vector2complex(C, s)
-
-    for col in 1:size(C′, 2)
-        m = col == 1 ? 0 : (col % 2 == 0 ? -1 : 1) * (col ÷ 2)
-        α = ifelse(m > s + 1, 1, -1)
-        @views C′[:, col] .*= α
-    end
 
     ðC′ = spinsph_eth(C′, s)
     ðC = coeff_complex2real(ðC′, s + 1)
@@ -341,12 +390,26 @@ end
 
 export spinsph_ethbar
 """
-    ðC = spinsph_ethbar(C::AbstractArray{Complex{Float64},2}, s::Int)
-    ðC::Array{Complex{Float64},2}
+    ð̄C = spinsph_ethbar(C::AbstractArray{Complex{Float64},2}, s::Int)
+    ð̄C::Array{Complex{Float64},2}
 
 Apply the differential operator ð̄ ("eth-bar") to the coefficients `C`.
 This lowers the spin weight `s` by 1. For a function of spin weight 1,
 this is equivalent to calculating the divergence.
+
+For a function `f` with spin weight `s`, ð̄ is defined as
+
+    ð̄ f = - (∂θ f - i / sin(θ) ∂ϕ f) - s cot(θ) f
+
+For a function `f` of spin weight 0, `ð̄ ð f = ð ð̄ f` is the Laplacian
+of `f`.
+
+Both `C` and `ð̄C` use the sign convention described in
+[`spinsph_transform`](@ref). `spinsph_evaluate(ð̄C, s - 1)` is the
+derivative of `spinsph_evaluate(C, s)`; no additional signs are
+necessary. In this convention, the `l`,`m` mode is multiplied by
+`-sqrt((l + s) * (l - s + 1))` if `m > -s`, and by
+`+sqrt((l + s) * (l - s + 1))` if `m ≤ -s`.
 
 This function is the converse of [`spinsph_eth`](@ref), which is a
 derivative operator raising the spin weight.
@@ -357,43 +420,19 @@ coefficient array for a particular `l`,`m` mode with spin weight `s`.
 See also: [`spinsph_eth`](@ref), [`spinsph_mode`](@ref)
 """
 function spinsph_ethbar(C::AbstractArray{Complex{Float64},2}, s::Int)
-    N, M = size(C)
-    @assert M > 0 && N > 0
-    @assert M == 2 * N - 1
-    lmax = N - 1
-    mmax = M ÷ 2
-
-    ð̄C = zeros(Complex{Float64}, size(C))
-    for l in max(abs(s - 1), abs(s)):(lmax + mmax), m in (-l):l
-        if l - lmax ≤ abs(m) ≤ mmax
-            ð̄C[spinsph_mode(s - 1, l, m)] = -sqrt((l + s) * (l - s + 1)) *
-                                             C[spinsph_mode(s, l, m)]
-        end
+    return map_spin_modes(C, s, s - 1) do l, m
+        return ethbar_sign(s, m) * ethbar_factor(s, l, m)
     end
-
-    return ð̄C
 end
 function spinsph_ethbar(C::AbstractArray{Float64,2}, s::Int)
     C′ = coeff_real2complex(C, s)
     ðC′ = spinsph_ethbar(C′, s)
     ðC = coeff_complex2vector(ðC′, s - 1)
 
-    for col in 1:size(ðC, 2)
-        m = col == 1 ? 0 : (col % 2 == 0 ? -1 : 1) * (col ÷ 2)
-        α = ifelse(m > s, 1, -1)
-        @views ðC[:, col] .*= α
-    end
-
     return ðC
 end
 function spinsph_ethbar(C::AbstractArray{SVector{2,Float64},2}, s::Int)
     C′ = coeff_vector2complex(C, s)
-
-    for col in 1:size(C′, 2)
-        m = col == 1 ? 0 : (col % 2 == 0 ? -1 : 1) * (col ÷ 2)
-        α = ifelse(m ≥ s - 1, 1, -1)
-        @views C′[:, col] .*= α
-    end
 
     ðC′ = spinsph_ethbar(C′, s)
     ðC = coeff_complex2real(ðC′, s - 1)

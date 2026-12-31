@@ -124,6 +124,47 @@ function ð̄sYlm(::Type{T}, s, l, m, θ, ϕ) where {T}
             s * cot(θ) * sYlm(T, s, l, m, θ, ϕ))
 end
 
+# Differential operators ð and ð̄, acting on a function `f(θ, ϕ)` with
+# spin weight `s`
+∂θ(f) = (θ, ϕ) -> a2c(ForwardDiff.derivative(θ -> c2a(f(θ, ϕ)), θ))
+∂ϕ(f) = (θ, ϕ) -> a2c(ForwardDiff.derivative(ϕ -> c2a(f(θ, ϕ)), ϕ))
+function ð(f, s)
+    return (θ, ϕ) -> (-(∂θ(f)(θ, ϕ) + im / sin(θ) * ∂ϕ(f)(θ, ϕ)) +
+                      s * cot(θ) * f(θ, ϕ))
+end
+function ð̄(f, s)
+    return (θ, ϕ) -> (-(∂θ(f)(θ, ϕ) - im / sin(θ) * ∂ϕ(f)(θ, ϕ)) -
+                      s * cot(θ) * f(θ, ϕ))
+end
+
+# Generic smooth functions on the sphere: polynomials in x, y, z without
+# symmetries
+function generic_real(θ, ϕ)
+    x, y, z = sin(θ) * cos(ϕ), sin(θ) * sin(ϕ), cos(θ)
+    return 0.3 + 0.7 * x - 0.4 * y + 0.9 * z + 1.1 * x * y - 0.6 * y * z +
+           0.8 * x^2 * z - 0.5 * x * y^2 + 1.3 * x^3 * y
+end
+function generic_complex(θ, ϕ)
+    x, y, z = sin(θ) * cos(ϕ), sin(θ) * sin(ϕ), cos(θ)
+    return generic_real(θ, ϕ) +
+           im * (0.2 - 0.8 * x + 0.5 * y + 0.6 * z + 0.7 * x * z - 1.2 * x * y +
+                 0.4 * y^3 - 0.9 * x^2 * y * z)
+end
+
+# [Spin-weighted spherical harmonics with the standard sign
+# convention](https://en.wikipedia.org/wiki/Spin-weighted_spherical_harmonics)
+function standard_sYlm(s, l, m, θ, ϕ)
+    return bitsign(l + m - s) *
+           sqrt(factorial(l + m) * factorial(l - m) * (2l + 1) /
+                (4π * factorial(l + s) * factorial(l - s))) *
+           sin(θ / 2)^(2l) *
+           cis(m * ϕ) *
+           sum(bitsign(r) *
+               binomial(l - s, r) *
+               binomial(l + s, r + s - m) *
+               cot(θ / 2)^(2r + s - m) for r in 0:(l - s))
+end
+
 # Real spherical harmonics
 Y_0_0(θ, ϕ) = sqrt(1 / 4π)
 
@@ -217,4 +258,5 @@ include("test_fasttransforms.jl")
 include("test_points.jl")
 include("test_scalar.jl")
 include("test_spin.jl")
+include("test_abstract.jl")
 #TODO include("test_tensor.jl")

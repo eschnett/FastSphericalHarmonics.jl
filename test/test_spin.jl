@@ -212,7 +212,7 @@ end
 
     for l in abs(s):lmax_test, m in (-l):l
         C = zeros(T, N, M)
-        C[spinsph_mode(s, l, m)] = ifelse(m ≥ -s, 1, -1)
+        C[spinsph_mode(s, l, m)] = 1
 
         ðC = spinsph_eth(C, s)
         ðF = spinsph_evaluate(ðC, s + 1)
@@ -221,11 +221,59 @@ end
 
     for l in abs(s):lmax_test, m in (-l):l
         C = zeros(T, N, M)
-        C[spinsph_mode(s, l, m)] = ifelse(m > -s, 1, -1)
+        C[spinsph_mode(s, l, m)] = 1
 
         ð̄C = spinsph_ethbar(C, s)
         ð̄F = spinsph_evaluate(ð̄C, s - 1)
         @test ð̄F .+ 1 ≈ T[ð̄sYlm(s, l, m, θ, ϕ) for θ in Θ, ϕ in Φ] .+ 1
+    end
+end
+
+# See <https://github.com/eschnett/FastSphericalHarmonics.jl/issues/1>
+@testset "Spin spherical harmonics: gradient vanishes at extrema" begin
+    # With an even `lmax`, there are grid points on the equator. There is
+    # no grid point at ϕ=π, hence we look only at the maximum at ϕ=0.
+    lmax = 32
+
+    N = lmax + 1
+    Θ, Φ = sph_points(N)
+    i = N ÷ 2 + 1
+    @test Θ[i] ≈ π / 2
+    @test Φ[1] == 0
+
+    F = Complex{Float64}[sin(θ) * cos(ϕ) for θ in Θ, ϕ in Φ]
+    C = spinsph_transform(F, 0)
+
+    ðF = spinsph_evaluate(spinsph_eth(C, 0), 1)
+    ð̄F = spinsph_evaluate(spinsph_ethbar(C, 0), -1)
+    absgradF = [sqrt(cos(θ)^2 * cos(ϕ)^2 + sin(ϕ)^2) for θ in Θ, ϕ in Φ]
+    for absF in (abs.(ðF), abs.(ð̄F))
+        @test absF[i, 1] ≤ sqrt(eps())
+        @test argmin(absF) == CartesianIndex(i, 1)
+        @test absF ≈ absgradF
+    end
+end
+
+@testset "Spin spherical harmonics: analytic derivatives" begin
+    lmax = 10
+
+    N = lmax + 1
+    Θ, Φ = sph_points(N)
+    sample(f) = Complex{Float64}[f(θ, ϕ) for θ in Θ, ϕ in Φ]
+
+    # Apply up to three derivatives to a function with spin weight 0.
+    # `true` stands for ð, `false` for ð̄.
+    for f in (generic_real, generic_complex), n in 1:3,
+        ops in Iterators.product(ntuple(_ -> (true, false), n)...)
+        s = 0
+        g = f
+        C = spinsph_transform(sample(f), s)
+        for op in ops
+            g = op ? ð(g, s) : ð̄(g, s)
+            C = op ? spinsph_eth(C, s) : spinsph_ethbar(C, s)
+            s += op ? 1 : -1
+        end
+        @test spinsph_evaluate(C, s) ≈ sample(g)
     end
 end
 
@@ -289,16 +337,13 @@ end
 
         ðF = spinsph_evaluate(ðC, 1)
         ð̄F = spinsph_evaluate(ð̄C, -1)
-        # Different sYlm modes need different signs:
-        α = ifelse(m ≥ 0, 1, -1)
-        ᾱ = ifelse(m > 0, 1, -1)
 
         if l == 0
             @test norm(ðF) ≤ sqrt(eps(T))
             @test norm(ð̄F) ≤ sqrt(eps(T))
         else
-            @test α * ðF ≈ ðF₀
-            @test ᾱ * ð̄F ≈ ð̄F₀
+            @test ðF ≈ ðF₀
+            @test ð̄F ≈ ð̄F₀
         end
     end
 
@@ -369,16 +414,13 @@ end
 
         ð̄ðF = spinsph_evaluate(ð̄ðC, 0)
         ðð̄F = spinsph_evaluate(ðð̄C, 0)
-        # Different sYlm modes need different signs:
-        α = ifelse(m ≥ 0, 1, -1)
-        ᾱ = ifelse(m > 0, 1, -1)
 
         if l == 0
             @test norm(ð̄ðF) ≤ sqrt(eps(T))
             @test norm(ðð̄F) ≤ sqrt(eps(T))
         else
-            @test α * ð̄ðF ≈ ΔF₀
-            @test ᾱ * ðð̄F ≈ ΔF₀
+            @test ð̄ðF ≈ ΔF₀
+            @test ðð̄F ≈ ΔF₀
         end
     end
 

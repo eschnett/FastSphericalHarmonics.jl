@@ -114,7 +114,7 @@ function ash_eth!(ðflm::AbstractArray{<:Complex}, flm::AbstractArray{<:Complex}
                   s::Integer, lmax::Integer)
     flm′ = ðflm
     flm′ .= flm
-    ðflm .= spinsph_eth(flm′, s)
+    ðflm .= standard_eth(flm′, Int(s))
     return ðflm
 end
 function ash_eth(flm::AbstractArray{<:Complex}, s::Integer, lmax::Integer)
@@ -125,7 +125,7 @@ function ash_ethbar!(ð̄flm::AbstractArray{<:Complex},
                      flm::AbstractArray{<:Complex}, s::Integer, lmax::Integer)
     flm′ = ð̄flm
     flm′ .= flm
-    ð̄flm .= spinsph_ethbar(flm′, s)
+    ð̄flm .= standard_ethbar(flm′, Int(s))
     return ð̄flm
 end
 function ash_ethbar(flm::AbstractArray{<:Complex}, s::Integer, lmax::Integer)
