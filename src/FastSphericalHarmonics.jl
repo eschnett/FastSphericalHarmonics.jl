@@ -1,6 +1,5 @@
 module FastSphericalHarmonics
 
-# using ComputedFieldTypes
 using FastTransforms
 using LinearAlgebra
 using StaticArrays

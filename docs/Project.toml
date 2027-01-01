@@ -1,2 +1,9 @@
 [deps]
 Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+FastSphericalHarmonics = "d335c211-7587-445e-a753-f0b1fb7e445f"
+
+[sources]
+FastSphericalHarmonics = {path = ".."}
+
+[compat]
+Documenter = "1"
